@@ -20,6 +20,14 @@ from pathlib import Path
 MONTHS = ["январ", "феврал", "март", "апрел", "ма", "июн",
           "июл", "август", "сентябр", "октябр", "ноябр", "декабр"]
 HEADER = re.compile(r"^#\s*(\d{1,2})\s+([а-яё]+)", re.IGNORECASE)
+# Та же шапка, что пишет страница /admin — чтобы файл не менялся зря при правках.
+HEADER_TEXT = (
+    "/*\n"
+    " * ЕЖЕДНЕВНИК АА — тексты на каждый день года (ключ \"ММ-ДД\").\n"
+    " * Файл записывает страница /admin (через GitHub) и tools/import_daily.py.\n"
+    " * Формат строгий: после знака «=» идёт чистый JSON.\n"
+    " */\n"
+)
 
 
 def month_number(word):
@@ -76,13 +84,12 @@ def main():
 
     body = json.dumps(entries, ensure_ascii=False, indent=2)
     out.write_text(
-        "/* Создано автоматически: python tools/import_daily.py %s */\n"
-        "window.AA_DAILY = %s;\n" % (src.name, body),
+        HEADER_TEXT + "window.AA_DAILY = %s;\n" % body,
         encoding="utf-8")
     print("Готово: %d дней записано в %s" % (len(entries), out))
     missing = 366 - len(entries)
     if missing:
-        print("Ещё нет текстов на %d дней — для них сайт покажет запасное размышление." % missing)
+        print("Ещё нет текстов на %d дней — для них сайт покажет ссылку на aa-online.ru." % missing)
 
 
 if __name__ == "__main__":

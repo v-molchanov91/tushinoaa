@@ -1,121 +1,59 @@
-# Проверка и публикация сайта на хостинг Beget по FTP.
+# Публикация сайта на GitHub Pages.
 #
-# Нужные секреты (GitHub → репозиторий → Settings → Secrets and variables → Actions):
-#   FTP_SERVER      — адрес FTP-сервера Beget: <логин>.beget.tech
-#   FTP_USERNAME    — логин FTP
-#   FTP_PASSWORD    — пароль FTP
-#   ADMIN_PASSWORD  — пароль для страницы /admin
-# Необязательная переменная (вкладка Variables):
-#   FTP_DIR — папка сайта относительно корня FTP-аккаунта (по умолчанию ./ —
-#             FTP-аккаунт сразу смотрит в public_html сайта)
+# Настройка один раз: Settings → Pages → Source: GitHub Actions.
+# Домен aa-tushino.ru задан файлом CNAME в корне репозитория.
 #
-# Пока секретов нет, выполняется только проверка, публикация пропускается.
+# Секреты не нужны: сайт статический, а Ежедневник сохраняется
+# из /admin прямо в репозиторий через GitHub API.
 
-name: Проверка и публикация
+name: Публикация на GitHub Pages
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
 concurrency:
-  group: deploy
+  group: pages
   cancel-in-progress: false
 
 jobs:
-  test:
-    name: Проверка api/daily.php (PHP ${{ matrix.php }})
+  build:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        # 5.6 — версия по умолчанию на бесплатном Beget, 8.3 — современная
-        php: ["5.6", "8.3"]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Запуск PHP ${{ matrix.php }}
-        run: |
-          php -r 'file_put_contents("api/config.php", "<?php return [\"password_hash\" => " . var_export(password_hash("test-pass", PASSWORD_DEFAULT), true) . "];\n");'
-          docker run -d --name php -p 8080:8080 -v "$PWD:/app" -w /app php:${{ matrix.php }}-cli php -S 0.0.0.0:8080 -t /app
-          sleep 3
-          docker exec php php -v
-          docker exec php php -l api/daily.php
-
-      - name: Тест хранилища Ежедневника
-        run: |
-          set -e
-          API=http://127.0.0.1:8080/api/daily.php
-          code() { curl -s -o /tmp/out -w '%{http_code}' "$@"; }
-
-          test "$(code $API)" = 200 && grep -q '{}' /tmp/out
-          test "$(code -X POST -d '{"check":true}' $API)" = 401
-          test "$(code -X POST -H 'X-Admin-Password: wrong' -d '{"check":true}' $API)" = 401
-          test "$(code -X POST -H 'X-Admin-Password: test-pass' -d '{"check":true}' $API)" = 200
-          test "$(code -X POST -d '{"check":true,"password":"test-pass"}' $API)" = 200
-          test "$(code -X POST -d '{"check":true,"password":" test-pass \n"}' $API)" = 200
-          test "$(code -X POST -d '{"check":true}' $API)" = 401 && grep -q 'no_password' /tmp/out
-          test "$(code -X POST -d '{"check":true,"password":"nope"}' $API)" = 401 && grep -q 'mismatch' /tmp/out
-          test "$(code -X POST -H 'X-Admin-Password: test-pass' -d '{"key":"13-40","title":"x","text":"y"}' $API)" = 400
-          test "$(code -X POST -H 'X-Admin-Password: test-pass' -d '{"key":"10-19","title":"Заголовок","text":"Текст","source":"Книга, с. 1"}' $API)" = 200
-          test "$(code $API)" = 200 && grep -q 'Заголовок' /tmp/out
-          test "$(code -X DELETE -H 'X-Admin-Password: test-pass' "$API?key=10-19")" = 200
-          test "$(code $API)" = 200 && ! grep -q 'Заголовок' /tmp/out
-          echo "Все проверки пройдены"
-
-      - name: Лог сервера при ошибке
-        if: failure()
-        run: docker logs php || true
-
-  deploy:
-    name: Публикация на Beget
-    needs: test
-    runs-on: ubuntu-latest
-    env:
-      FTP_SERVER: ${{ secrets.FTP_SERVER }}
-    steps:
-      - name: Секреты не заданы — публикация пропущена
-        if: env.FTP_SERVER == ''
-        run: echo "Добавьте секреты FTP_SERVER, FTP_USERNAME, FTP_PASSWORD, ADMIN_PASSWORD"
-
-      - uses: actions/checkout@v4
-        if: env.FTP_SERVER != ''
-
-      - name: Пароль админки
-        if: env.FTP_SERVER != ''
-        env:
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-        run: |
-          test -n "$ADMIN_PASSWORD" || { echo "Не задан секрет ADMIN_PASSWORD"; exit 1; }
-          php -r 'file_put_contents("api/config.php", "<?php return [\"password_hash\" => " . var_export(password_hash(trim(getenv("ADMIN_PASSWORD")), PASSWORD_DEFAULT), true) . "];\n");'
-
-      - name: Статичное расписание для поисковиков (из data/schedule.js)
-        if: env.FTP_SERVER != ''
+      - name: Статичное расписание в index.html
         run: python3 tools/render_static.py
 
-      - name: Номер версии у CSS и JS (чтобы браузеры сразу брали свежие файлы)
-        if: env.FTP_SERVER != ''
+      - name: Версия коммита в ссылках на CSS и JS
         run: |
           V=${GITHUB_SHA::8}
           sed -i -E "s#(href|src)=\"((assets/|data/)?[A-Za-z0-9_./-]+\.(css|js))\"#\1=\"\2?v=$V\"#g" index.html admin.html
-          grep -oE '(href|src)="[^"]+\?v=[^"]+"' index.html admin.html
 
-      - name: Загрузка по FTP
-        if: env.FTP_SERVER != ''
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+      - name: Собрать только файлы сайта
+        run: |
+          mkdir _site
+          cp -r index.html admin.html admin styles.css app.js favicon.svg robots.txt sitemap.xml data assets CNAME _site/
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
         with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          # Beget принимает только зашифрованное соединение (FTPS), сертификат *.beget.tech
-          protocol: ftps
-          security: strict
-          server-dir: ${{ vars.FTP_DIR || './' }}
-          exclude: |
-            **/.git*
-            **/.git*/**
-            .github/**
-            backup/**
-            tools/**
-            docs/**
-            README.md
-            api/storage/*.json
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Опубликовать
+        id: deployment
+        uses: actions/deploy-pages@v4

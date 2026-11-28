@@ -33,6 +33,8 @@
     .msg.err { background: rgba(192,57,43,.12); color: #c0392b; }
     .steps { margin: 8px 0 0 20px; color: var(--ink-mid); }
     .steps li { margin: 4px 0; }
+    label.check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+    code { font-size: .9em; background: var(--bg-alt); padding: 1px 5px; border-radius: 4px; }
 
     .progress { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
     .bar { flex: 1; height: 8px; background: var(--bg-alt); border-radius: 4px; overflow: hidden; }
@@ -45,7 +47,6 @@
       border-radius: 6px; font: inherit; font-size: .75rem; cursor: pointer; padding: 0;
     }
     .days button.has { background: var(--blue); border-color: var(--blue); color: #fff; }
-    .days button.static { background: var(--blue-soft); color: var(--blue); }
     .days button.sel { outline: 2px solid var(--gold); outline-offset: 1px; }
     .days button.today { font-weight: 700; border-color: var(--gold); }
     .legend2 { display: flex; gap: 16px; flex-wrap: wrap; font-size: .85rem; color: var(--ink-soft); margin-top: 10px; }
@@ -56,8 +57,8 @@
 <body>
 <nav class="topbar">
   <div class="wrap topbar-inner">
-    <a class="brand" href="/"><img src="favicon.svg" alt="" width="28" height="28"><span>АА Тушино</span></a>
-    <a href="/" class="muted">← на сайт</a>
+    <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"><span>АА Тушино</span></a>
+    <a href="./" class="muted">← на сайт</a>
   </div>
 </nav>
 
@@ -69,8 +70,16 @@
     <!-- Вход -->
     <section class="panel" id="login">
       <h2>Вход</h2>
-      <label for="pw">Пароль <small>(секрет ADMIN_PASSWORD в настройках репозитория на GitHub)</small></label>
-      <input type="password" id="pw" autocomplete="current-password">
+      <p class="muted">Тексты хранятся в репозитории сайта на GitHub, поэтому для входа нужен ключ доступа GitHub. Он создаётся один раз:</p>
+      <ol class="steps">
+        <li>Откройте <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token</a>.</li>
+        <li><b>Repository access</b> → <i>Only select repositories</i> → <code>tushinoaa</code>.</li>
+        <li><b>Permissions → Repository permissions → Contents</b> → <i>Read and write</i>.</li>
+        <li>Срок действия — какой удобно (например, 1 год). Нажмите <b>Generate token</b> и скопируйте ключ.</li>
+      </ol>
+      <label for="pw">Ключ доступа GitHub</label>
+      <input type="password" id="pw" autocomplete="off" placeholder="github_pat_…">
+      <label class="check"><input type="checkbox" id="remember"> Запомнить на этом устройстве</label>
       <div class="row"><button class="btn btn-primary" id="login-btn">Войти</button></div>
       <div id="login-msg"></div>
     </section>
@@ -78,7 +87,10 @@
     <div id="work" hidden>
       <!-- Редактор дня -->
       <section class="panel">
-        <h2>Добавить или изменить день</h2>
+        <div class="row" style="justify-content:space-between;margin-top:0">
+          <h2 style="margin:0">Добавить или изменить день</h2>
+          <button class="btn btn-outline" id="logout" type="button">Выйти</button>
+        </div>
         <ol class="steps">
           <li>Выберите дату (или нажмите на день в календаре ниже).</li>
           <li>Откройте этот день на aa-online.ru, выделите текст и скопируйте.</li>
@@ -131,8 +143,7 @@
         <h2>Заполнено дней</h2>
         <div class="progress"><div class="bar"><i id="bar"></i></div><b id="count">0 / 366</b></div>
         <div class="legend2">
-          <span><i style="background:var(--blue)"></i>сохранён через эту страницу</span>
-          <span><i style="background:var(--blue-soft)"></i>есть в файле data/daily.js</span>
+          <span><i style="background:var(--blue)"></i>текст есть</span>
           <span><i></i>ещё нет — на сайте будет только ссылка</span>
         </div>
         <div class="months" id="months"></div>
@@ -141,76 +152,141 @@
   </div>
 </main>
 
-<script src="data/daily.js"></script>
 <script>
 (function () {
   'use strict';
   var MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
   var MONTHS_GEN = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
   var DAYS_IN_MONTH = [31,29,31,30,31,30,31,31,30,31,30,31];
-  var API = '/api/daily.php';
+  // Тексты лежат в репозитории: каждое сохранение — коммит в data/daily.js,
+  // после которого GitHub Pages сам публикует сайт (1–2 минуты).
+  var REPO = 'v-molchanov91/tushinoaa';
+  var FILE = 'data/daily.js';
+  var BRANCH = 'main';
+  var MARK = 'window.AA_DAILY = ';
+  var HEADER = '/*\n * ЕЖЕДНЕВНИК АА — тексты на каждый день года (ключ "ММ-ДД").\n' +
+    ' * Файл записывает страница /admin (через GitHub) и tools/import_daily.py.\n' +
+    ' * Формат строгий: после знака «=» идёт чистый JSON.\n */\n';
   var $ = function (id) { return document.getElementById(id); };
 
-  var password = '';
-  var saved = {};                         // из хранилища на сервере (api/daily.php)
-  var fromFile = window.AA_DAILY || {};   // из data/daily.js
+  var token = '';
+  var daily = {};   // текущее содержимое data/daily.js из репозитория
+  var sha = '';     // версия файла — без неё GitHub не примет запись
 
   function pad(n) { return ('0' + n).slice(-2); }
   function keyOf(dateStr) { return dateStr.slice(5); } // "2026-10-19" → "10-19"
   function human(key) { var p = key.split('-'); return +p[1] + ' ' + MONTHS_GEN[+p[0] - 1]; }
   function show(box, text, ok) { $(box).innerHTML = ''; var d = document.createElement('div'); d.className = 'msg ' + (ok ? 'ok' : 'err'); d.textContent = text; $(box).appendChild(d); }
 
-  // Сохранение работает только на опубликованном сайте
-  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.protocol === 'file:') {
-    var warn = document.createElement('div');
-    warn.className = 'msg err';
-    warn.textContent = 'Это локальная копия — здесь сохранить ничего нельзя. Откройте админку на опубликованном сайте.';
-    document.querySelector('.admin .wrap').insertBefore(warn, $('login'));
+  function readStored() {
+    try { return localStorage.getItem('aa_gh_token') || sessionStorage.getItem('aa_gh_token') || ''; } catch (e) { return ''; }
+  }
+  function store(value, remember) {
+    try {
+      localStorage.removeItem('aa_gh_token'); sessionStorage.removeItem('aa_gh_token');
+      if (value) (remember ? localStorage : sessionStorage).setItem('aa_gh_token', value);
+    } catch (e) {}
   }
 
-  try { password = sessionStorage.getItem('aa_admin_pw') || ''; } catch (e) {}
+  // UTF-8 ⇄ base64 (GitHub отдаёт и принимает содержимое файлов в base64)
+  function fromBase64(b64) {
+    var bin = atob(b64.replace(/\s/g, '')), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+  function toBase64(text) {
+    var bytes = new TextEncoder().encode(text), bin = '';
+    for (var i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
 
-  function api(method, body, query) {
-    return fetch(API + (query || ''), {
-      method: method,
-      headers: /^[ -~]*$/.test(password)
-        ? { 'content-type': 'application/json', 'x-admin-password': password }
-        : { 'content-type': 'application/json' },
-      // пароль дублируем в теле — на случай, если сервер отбросит заголовок
-      body: JSON.stringify(Object.assign({}, body || {}, { password: password }))
+  function gh(path, options) {
+    options = options || {};
+    return fetch('https://api.github.com/repos/' + REPO + path, {
+      method: options.method || 'GET',
+      cache: 'no-store',
+      headers: {
+        'Accept': 'application/vnd.github+json',
+        'Authorization': 'Bearer ' + token,
+        'X-GitHub-Api-Version': '2022-11-28'
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
-        if (!r.ok) throw new Error(data.error || ('Ошибка ' + r.status));
-        return data;
+        if (r.ok) return data;
+        var err = new Error(
+          r.status === 401 ? 'Ключ не подходит или истёк срок его действия' :
+          r.status === 403 ? 'У ключа нет права записи: в настройках ключа нужно Contents → Read and write' :
+          r.status === 404 ? 'Ключ не даёт доступа к репозиторию tushinoaa' :
+          (data.message || ('Ошибка GitHub ' + r.status)));
+        err.status = r.status;
+        throw err;
       });
     });
   }
 
+  function loadFile() {
+    return gh('/contents/' + FILE + '?ref=' + BRANCH).then(function (res) {
+      var text = fromBase64(res.content);
+      // метка ищется только в начале строки — не в комментарии и не внутри текстов
+      var m = /^window\.AA_DAILY = /m.exec(text);
+      if (!m) throw new Error('Не удалось прочитать ' + FILE);
+      daily = JSON.parse(text.slice(m.index + MARK.length).trim().replace(/;\s*$/, ''));
+      sha = res.sha;
+    });
+  }
+
+  // Применяет изменение к файлу и записывает его. Если файл успели изменить
+  // с другого устройства (GitHub ответит 409), перечитываем и повторяем.
+  function commit(change, message, retry) {
+    change(daily);
+    var sorted = {};
+    Object.keys(daily).sort().forEach(function (k) { sorted[k] = daily[k]; });
+    var content = HEADER + MARK + JSON.stringify(sorted, null, 2) + ';\n';
+    return gh('/contents/' + FILE, {
+      method: 'PUT',
+      body: { message: message, content: toBase64(content), sha: sha, branch: BRANCH }
+    }).then(function (res) {
+      sha = res.content.sha;
+      daily = sorted;
+    }).catch(function (e) {
+      if ((e.status === 409 || e.status === 422) && !retry) {
+        return loadFile().then(function () { return commit(change, message, true); });
+      }
+      throw e;
+    });
+  }
+
   /* ── Вход ── */
-  function login() {
-    password = ($('pw').value || password).trim();
-    if (!password) return;
-    api('POST', { check: true }).then(function () {
-      try { sessionStorage.setItem('aa_admin_pw', password); } catch (e) {}
+  function login(remember) {
+    token = ($('pw').value || token).trim();
+    if (!token) return;
+    $('login-msg').innerHTML = '';
+    loadFile().then(function () {
+      store(token, remember);
       $('login').hidden = true;
       $('work').hidden = false;
-      return loadSaved();
-    }).catch(function (e) {
-      try { sessionStorage.removeItem('aa_admin_pw'); } catch (er) {}
-      show('login-msg', e.message === 'Failed to fetch' ? 'Нет связи с сервером. Страница работает только на опубликованном сайте.' : e.message, false);
-    });
-  }
-  $('login-btn').addEventListener('click', login);
-  $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter') login(); });
-  if (password) { $('pw').value = password; login(); }
-
-  function loadSaved() {
-    return fetch(API, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (data) {
-      saved = data || {};
-      renderCalendar();
       loadDay();
+    }).catch(function (e) {
+      store(''); token = ''; $('pw').value = '';
+      show('login-msg', e.message === 'Failed to fetch' ? 'Нет связи с GitHub. Проверьте интернет.' : e.message, false);
     });
   }
+  $('login-btn').addEventListener('click', function () { login($('remember').checked); });
+  $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter') login($('remember').checked); });
+  $('logout').addEventListener('click', function () {
+    store(''); token = ''; $('pw').value = '';
+    $('work').hidden = true; $('login').hidden = false;
+  });
+  (function () {
+    var t = readStored();
+    if (!t) return;
+    var remembered = false;
+    try { remembered = !!localStorage.getItem('aa_gh_token'); } catch (e) {}
+    $('remember').checked = remembered;
+    $('pw').value = t;
+    login(remembered);
+  })();
 
   /* ── Разбор вставленного текста ── */
   // Строка источника: «…, с. 27», «стр. 27», «p. 21–22»
@@ -255,14 +331,14 @@
 
   function loadDay() {
     var key = keyOf($('f-date').value || today());
-    var e = saved[key] || fromFile[key] || {};
+    var e = daily[key] || {};
     $('f-title').value = e.title || ''; $('f-quote').value = e.quote || '';
     $('f-source').value = e.source || ''; $('f-text').value = e.text || '';
     $('paste').value = '';
     $('save-msg').innerHTML = '';
     var p = key.split('-');
     $('open-src').href = 'https://aa-online.ru/ezhednevnik-aa/?aa_day=' + (+p[1]) + '&aa_month=' + (+p[0]);
-    $('del').hidden = !saved[key];
+    $('del').hidden = !daily[key];
     renderPreview();
     renderCalendar();
   }
@@ -283,25 +359,34 @@
   ['f-title', 'f-quote', 'f-source', 'f-text'].forEach(function (id) { $(id).addEventListener('input', renderPreview); });
 
   /* ── Сохранение / удаление ── */
+  function busy(on) { $('save').disabled = on; $('del').disabled = on; }
+  var AFTER = ' На сайте изменение появится через 1–2 минуты.';
+
   $('save').addEventListener('click', function () {
     var key = keyOf($('f-date').value);
-    var entry = { key: key, title: $('f-title').value, quote: $('f-quote').value, source: $('f-source').value, text: $('f-text').value };
-    api('POST', entry).then(function (res) {
-      delete entry.key;
-      saved[key] = entry;
-      show('save-msg', 'Сохранено: ' + human(key) + '. Всего дней: ' + res.count + '.', true);
+    var entry = {};
+    [['title', 'f-title'], ['quote', 'f-quote'], ['source', 'f-source'], ['text', 'f-text']].forEach(function (f) {
+      var v = $(f[1]).value.trim();
+      if (v) entry[f[0]] = v;
+    });
+    if (!entry.title || !entry.text) { show('save-msg', 'Нужны хотя бы заголовок и текст', false); return; }
+    busy(true);
+    show('save-msg', 'Сохраняю…', true);
+    commit(function (d) { d[key] = entry; }, 'Ежедневник: ' + human(key)).then(function () {
+      show('save-msg', 'Сохранено: ' + human(key) + '. Всего дней: ' + Object.keys(daily).length + '.' + AFTER, true);
       $('del').hidden = false;
       renderCalendar();
-    }).catch(function (e) { show('save-msg', e.message, false); });
+    }).catch(function (e) { show('save-msg', e.message, false); }).then(function () { busy(false); });
   });
+
   $('del').addEventListener('click', function () {
     var key = keyOf($('f-date').value);
     if (!confirm('Удалить текст на ' + human(key) + '?')) return;
-    api('DELETE', null, '?key=' + key).then(function () {
-      delete saved[key];
+    busy(true);
+    commit(function (d) { delete d[key]; }, 'Ежедневник: удалён ' + human(key)).then(function () {
       loadDay();
-      show('save-msg', 'Удалено: ' + human(key) + '.', true);
-    }).catch(function (e) { show('save-msg', e.message, false); });
+      show('save-msg', 'Удалено: ' + human(key) + '.' + AFTER, true);
+    }).catch(function (e) { show('save-msg', e.message, false); }).then(function () { busy(false); });
   });
 
   /* ── Календарь ── */
@@ -317,8 +402,7 @@
         var key = pad(m) + '-' + pad(d);
         var btn = document.createElement('button');
         btn.textContent = d; btn.type = 'button'; btn.title = human(key);
-        if (saved[key]) { btn.className = 'has'; total++; }
-        else if (fromFile[key]) { btn.className = 'static'; total++; }
+        if (daily[key]) { btn.className = 'has'; total++; }
         if (key === sel) btn.className += ' sel';
         if (key === now) btn.className += ' today';
         btn.addEventListener('click', (function (k) { return function () {
